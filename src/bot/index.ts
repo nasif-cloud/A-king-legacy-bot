@@ -58,12 +58,22 @@ import {
   trackBotInteraction,
   trackBotMessageCreate,
 } from './servList.js';
+import {
+  handleClaimKeySelect,
+  handleInventoryCommand,
+  handleInventorySelect,
+  handleOpenCommand,
+  handleProgressCommand,
+  handleTogglePrefixMessage,
+  isChestFeatureEnabled,
+} from './chests.js';
 
 // Claim local lockfile leadership and load saved sticky messages, stock configs & server activity on startup
 claimLocalLeadership();
 loadStickyMessages();
 loadStockConfigs();
 loadBotActivity();
+void isChestFeatureEnabled();
 
 // Prefer IPv4 DNS resolution on cloud hosts (Railway, etc.)
 dns.setDefaultResultOrder('ipv4first');
@@ -173,6 +183,7 @@ client.on(Events.MessageCreate, (message) => {
   handleStickyMessageCreate(message);
   trackBotMessageCreate(message);
   void handleServListMessage(message);
+  void handleTogglePrefixMessage(message);
 });
 
 client.on(Events.MessageUpdate, async (_oldMsg, newMsg) => {
@@ -222,6 +233,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
         await handleStockPingsFruitSelect(interaction);
       } else if (interaction.customId.startsWith('stk_menu:')) {
         await handleStockSelectMenu(interaction);
+      } else if (interaction.customId.startsWith('chest_claim:')) {
+        await handleClaimKeySelect(interaction);
+      } else if (interaction.customId.startsWith('chest_inv:')) {
+        await handleInventorySelect(interaction);
       } else {
         await handleSearchSelectMenu(interaction);
       }
@@ -291,6 +306,18 @@ client.on(Events.InteractionCreate, async (interaction) => {
       trackBotInteraction(interaction);
     } else if (interaction.commandName === 'stockpings') {
       await handleStockPingsCommand(interaction);
+      confirmActiveLeadership();
+      trackBotInteraction(interaction);
+    } else if (interaction.commandName === 'open') {
+      await handleOpenCommand(interaction);
+      confirmActiveLeadership();
+      trackBotInteraction(interaction);
+    } else if (interaction.commandName === 'progress') {
+      await handleProgressCommand(interaction);
+      confirmActiveLeadership();
+      trackBotInteraction(interaction);
+    } else if (interaction.commandName === 'inventory') {
+      await handleInventoryCommand(interaction);
       confirmActiveLeadership();
       trackBotInteraction(interaction);
     }

@@ -1,5 +1,10 @@
 import 'dotenv/config';
 import { REST, Routes } from 'discord.js';
+import {
+  inventoryCommandData,
+  openCommandData,
+  progressCommandData,
+} from './chests.js';
 import { valueCommandData } from './command.js';
 import { searchCommandData } from './searchTrade.js';
 import { stickyAddCommandData, stickyRemoveCommandData } from './stickyMessage.js';
@@ -25,6 +30,9 @@ export async function syncSlashCommands(
     winLossCommandData.toJSON(),
     stockSetCommandData.toJSON(),
     stockPingsCommandData.toJSON(),
+    openCommandData.toJSON(),
+    progressCommandData.toJSON(),
+    inventoryCommandData.toJSON(),
   ];
   const messages: string[] = [];
 
