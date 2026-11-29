@@ -147,8 +147,15 @@ export const KEY_DEFINITIONS: readonly KeyDefinition[] = [
   },
 ] as const;
 
+export const PROGRESS_KEY_DEFINITIONS: readonly KeyDefinition[] =
+  KEY_DEFINITIONS.filter((k) => k.id !== 'copper');
+
 export const KEY_BY_ID = new Map<KeyType, KeyDefinition>(
   KEY_DEFINITIONS.map((k) => [k.id, k]),
+);
+
+export const PROGRESS_KEY_BY_ID = new Map<KeyType, KeyDefinition>(
+  PROGRESS_KEY_DEFINITIONS.map((k) => [k.id, k]),
 );
 
 export const NEXT_KEY_BY_ID: Partial<Record<KeyType, KeyType>> = {
@@ -158,10 +165,6 @@ export const NEXT_KEY_BY_ID: Partial<Record<KeyType, KeyType>> = {
   platinum: 'diamond',
   diamond: 'iridium',
 };
-
-const STARTER_COPPER_KEYS = 5;
-const STARTER_VERSION = 1;
-const COPPER_WAIT_MS = KEY_BY_ID.get('copper')!.waitMs;
 
 const CHEST_LABELS: Record<ChestTier, string> = {
   basic: 'Basic',
@@ -277,7 +280,7 @@ function createDefaultUserDoc(userId: string, nowMs = Date.now()): ChestUserDoc 
   return {
     _id: userId,
     keys: {
-      copper: STARTER_COPPER_KEYS,
+      copper: 0,
       iron: 0,
       gold: 0,
       platinum: 0,
@@ -285,8 +288,7 @@ function createDefaultUserDoc(userId: string, nowMs = Date.now()): ChestUserDoc 
       iridium: 0,
     },
     startedAt: {
-      // Copper progress starts complete so 1 copper key is immediately claimable
-      copper: nowMs - COPPER_WAIT_MS,
+      copper: nowMs,
       iron: nowMs,
       gold: nowMs,
       platinum: nowMs,
@@ -300,7 +302,6 @@ function createDefaultUserDoc(userId: string, nowMs = Date.now()): ChestUserDoc 
       mythical: 0,
     },
     fruits: {},
-    starterVersion: STARTER_VERSION,
     createdAt: nowMs,
     updatedAt: nowMs,
   };
@@ -376,19 +377,6 @@ export async function getOrCreateChestUser(
     { upsert: true, returnDocument: 'after' },
   );
 
-  if (res && res.starterVersion !== STARTER_VERSION) {
-    const upgraded = await col.findOneAndUpdate(
-      { _id: userId, starterVersion: { $ne: STARTER_VERSION } },
-      {
-        $inc: { 'keys.copper': STARTER_COPPER_KEYS },
-        $min: { 'startedAt.copper': nowMs - COPPER_WAIT_MS },
-        $set: { starterVersion: STARTER_VERSION, updatedAt: nowMs },
-      },
-      { returnDocument: 'after' },
-    );
-    if (upgraded) return upgraded;
-  }
-
   return res ?? createDefaultUserDoc(userId, nowMs);
 }
 
@@ -403,9 +391,9 @@ export async function claimUserKey(
   const user = await getOrCreateChestUser(userId, nowMs);
   const candidates =
     target === 'all'
-      ? [...KEY_DEFINITIONS]
-      : KEY_BY_ID.has(target)
-        ? [KEY_BY_ID.get(target)!]
+      ? [...PROGRESS_KEY_DEFINITIONS]
+      : PROGRESS_KEY_BY_ID.has(target)
+        ? [PROGRESS_KEY_BY_ID.get(target)!]
         : [];
 
   const readyKeys = candidates.filter((keyDef) => {
@@ -473,6 +461,7 @@ export async function consumeUserKeyForOpen(
   user: ChestUserDoc;
 }> {
   const user = await getOrCreateChestUser(userId, nowMs);
+  const isInfiniteKey = keyType === 'copper';
   const nextKeyId = NEXT_KEY_BY_ID[keyType];
   const nextKeyDef = nextKeyId ? KEY_BY_ID.get(nextKeyId) : undefined;
   const boostMs = nextKeyDef ? Math.round(nextKeyDef.waitMs * 0.1) : 0;
@@ -480,10 +469,12 @@ export async function consumeUserKeyForOpen(
   const db = await getMongoDb();
 
   if (!db) {
-    if ((user.keys[keyType] ?? 0) < 1) {
-      return { ok: false, user };
+    if (!isInfiniteKey) {
+      if ((user.keys[keyType] ?? 0) < 1) {
+        return { ok: false, user };
+      }
+      user.keys[keyType] -= 1;
     }
-    user.keys[keyType] -= 1;
     user.chestsOpened[chest] = (user.chestsOpened[chest] ?? 0) + 1;
     user.fruits[fruitId] = (user.fruits[fruitId] ?? 0) + 1;
     if (nextKeyDef && boostMs > 0) {
@@ -496,20 +487,24 @@ export async function consumeUserKeyForOpen(
   }
 
   const incOps: Record<string, number> = {
-    [`keys.${keyType}`]: -1,
     [`chestsOpened.${chest}`]: 1,
     [`fruits.${fruitId}`]: 1,
   };
+  if (!isInfiniteKey) {
+    incOps[`keys.${keyType}`] = -1;
+  }
   if (nextKeyDef && boostMs > 0) {
     incOps[`startedAt.${nextKeyDef.id}`] = -boostMs;
   }
 
+  const filter: Record<string, unknown> = { _id: userId };
+  if (!isInfiniteKey) {
+    filter[`keys.${keyType}`] = { $gte: 1 };
+  }
+
   const col = db.collection<ChestUserDoc>(USERS_COLLECTION);
   const updated = await col.findOneAndUpdate(
-    {
-      _id: userId,
-      [`keys.${keyType}`]: { $gte: 1 },
-    },
+    filter,
     {
       $inc: incOps,
       $set: { updatedAt: nowMs },
@@ -609,8 +604,8 @@ export function buildProgressPayload(
   const textDisplays: TextDisplayBuilder[] = [];
   const readyKeys: KeyDefinition[] = [];
 
-  for (let i = 0; i < KEY_DEFINITIONS.length; i += 1) {
-    const keyDef = KEY_DEFINITIONS[i];
+  for (let i = 0; i < PROGRESS_KEY_DEFINITIONS.length; i += 1) {
+    const keyDef = PROGRESS_KEY_DEFINITIONS[i];
     const started = user.startedAt?.[keyDef.id] ?? nowMs;
     const elapsedMs = Math.max(0, nowMs - started);
     const isReady = elapsedMs >= keyDef.waitMs;
@@ -751,6 +746,9 @@ export function buildInventoryPayload(
     let readyCount = 0;
 
     bodyText = KEY_DEFINITIONS.map((keyDef) => {
+      if (keyDef.id === 'copper') {
+        return `${keyDef.emoji} **${keyDef.name} Key** • **∞**`;
+      }
       const count = user.keys?.[keyDef.id] ?? 0;
       totalKeys += count;
       const elapsed = nowMs - (user.startedAt?.[keyDef.id] ?? nowMs);
@@ -761,7 +759,7 @@ export function buildInventoryPayload(
 
     const readyNote =
       readyCount > 0 ? ` • **${readyCount}** ready to claim` : '';
-    headerText = `## Key Inventory\n-# <@${user._id}> • **${totalKeys.toLocaleString('en-US')}** ${totalKeys === 1 ? 'key' : 'keys'}${readyNote}`;
+    headerText = `## Key Inventory\n-# <@${user._id}> • **∞** Copper • **${totalKeys.toLocaleString('en-US')}** ${totalKeys === 1 ? 'key' : 'keys'}${readyNote}`;
     footerText = '-# Claim waiting keys in /progress • Open chests with /open';
   }
 
