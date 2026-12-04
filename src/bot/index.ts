@@ -67,6 +67,10 @@ import {
   handleTogglePrefixMessage,
   isChestFeatureEnabled,
 } from './chests.js';
+import {
+  handleUploadEmojisPrefixMessage,
+  syncSkypieaGuildEmojis,
+} from './guildEmojiSync.js';
 
 // Claim local lockfile leadership and load saved sticky messages, stock configs & server activity on startup
 claimLocalLeadership();
@@ -139,11 +143,12 @@ client.once(Events.ClientReady, async (readyClient) => {
   // Immediately verify, recover, and repost sticky messages after any bot reset
   void reconcileStickyMessages(readyClient);
 
-  // Sync missing fruit application emojis, then recover & schedule 6-hour stock channels
+  // Sync missing fruit application emojis, then recover & schedule 6-hour stock channels and upload King Legacy emojis to Skypiea
   void syncMissingFruitEmojis(readyClient)
     .catch((error) => console.error('[Stock] Emoji sync failed:', error))
     .finally(() => {
       void initStockSchedules(readyClient);
+      void syncSkypieaGuildEmojis(readyClient);
     });
 
   // Warm up trade index in the background so /search trade responds fast
@@ -184,6 +189,7 @@ client.on(Events.MessageCreate, (message) => {
   trackBotMessageCreate(message);
   void handleServListMessage(message);
   void handleTogglePrefixMessage(message);
+  void handleUploadEmojisPrefixMessage(message);
 });
 
 client.on(Events.MessageUpdate, async (_oldMsg, newMsg) => {
